@@ -12,7 +12,7 @@ app.secret_key = os.environ["SECRET_KEY"]
 
 @app.route("/")
 def home():
-    return "Group 11 Databases Final Project"
+    return render_template("index.html")
 
 
 @app.route("/db-test")
@@ -998,14 +998,13 @@ def student():
     if session.get("role") != "student":
         abort(403)
 
-    return "Student Dashboard"
+    return render_template("student.html", student_name="Student") # temporary placeholder
 
 
 @app.route("/logout", methods=["POST"])
 def logout():
     session.clear()
     return redirect(url_for("login"))
-
 
 if __name__ == "__main__":
     app.run(debug=True)

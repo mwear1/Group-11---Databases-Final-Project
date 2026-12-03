@@ -1,22 +1,28 @@
-<!-- Temp Login Page for Testing -->
+{% extends "include/layout.html" %}
+{% block title %}Login{% endblock %}
+{% block content %}
 
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <title>Login</title>
-</head>
-<body>
-    <h2>Group 11 Login</h2>
+<div class="card shadow-sm mx-auto mt-5 p-4" style="max-width: 400px;">
+    <h2 class="text-center">Group 11 University Database Login</h2>
+    <p class="text-body-secondary text-center">
+        Sign in to your account
+    </p>
 
     {% if error %}
-        <p>{{ error }}</p>
+        <div class="alert alert-danger">{{ error }}</div>
     {% endif %}
 
     <form method="POST" action="{{ url_for('login') }}">
-        <input type="text" name="username" placeholder="Username" required>
-        <input type="password" name="password" placeholder="Password" required>
-        <button type="submit">Login</button>
+        <label for="username" class="form-label">Username</label>
+        <input type="text" class="form-control mb-3" id="username" name="username" required>
+
+        <label for="password" class="form-label">Password</label>
+        <input type="password" class="form-control mb-3" id="password" name="password" required>
+
+        <button type="submit" class="btn btn-primary w-100">
+            Log in
+        </button>
     </form>
-</body>
-</html>
+</div>
+
+{% endblock %}
