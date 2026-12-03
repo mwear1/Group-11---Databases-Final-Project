@@ -98,5 +98,3 @@ Access to other roles' dashboards is restricted.
 **Backend:** Flask routes, authentication, database connections, and stored procedure integration.
 
 **Frontend:** HTML templates, CSS, dashboards, forms, and user interface components.
-
-Both developers should test their changes locally before committing and pushing to GitHub.
