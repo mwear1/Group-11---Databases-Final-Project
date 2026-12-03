@@ -1,0 +1,19 @@
+<nav class="navbar bg-body-tertiary border-bottom">
+    <div class="container">
+        <a class="navbar-brand" href="{{ url_for('home') }}">
+            Home
+        </a>
+
+        {% if session.get('user_id') %}
+            <form method="POST" action="{{ url_for('logout') }}">
+                <button type="submit" class="btn btn-outline-secondary">
+                    Logout
+                </button>
+            </form>
+        {% else %}
+            <a class="btn btn-primary" href="{{ url_for('login') }}">
+                Login
+            </a>
+        {% endif %}
+    </div>
+</nav>

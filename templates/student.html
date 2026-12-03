@@ -1,0 +1,52 @@
+{% extends "include/layout.html" %}
+{% block title %}Student Home{% endblock %}
+{% block content %}
+
+
+<h1 class="mb-4">Welcome, {{ student_name }}!</h1>
+
+<div class="card mb-4">
+    <div class="card-body">
+        <h4>My Courses</h4>
+        <p class="text-body-secondary">
+            View your enrolled courses by semester.
+        </p>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-body">
+        <h4>Course Registration</h4>
+        <p class="text-body-secondary">
+            Register or drop courses for the upcoming semester.
+        </p>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-body">
+        <h4>Final Grades</h4>
+        <p class="text-body-secondary">
+            View your final grades for completed courses.
+        </p>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-body">
+        <h4>Your Advisor</h4>
+        <p class="text-body-secondary">
+            View your assigned advisor.
+        </p>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-body">
+        <h4>Your Information</h4>
+        <p class="text-body-secondary">
+            View and update your personal information.
+        </p>
+    </div>
+</div>
+{% endblock %}

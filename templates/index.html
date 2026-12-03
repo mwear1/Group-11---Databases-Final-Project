@@ -1,0 +1,17 @@
+{% extends "include/layout.html" %}
+{% block title %}Home{% endblock %}
+{% block content %}
+
+<section class="text-center mt-5">
+    <h1 class="display-5 mb-3">Group 11 University Database</h1>
+
+    <p class="lead text-body-secondary mb-4">
+        Created by Matthew Wear and Nick Poulton.
+    </p>
+
+    <a href="{{ url_for('login') }}" class="btn btn-primary btn-lg">
+        Login
+    </a>
+</section>
+
+{% endblock %}
