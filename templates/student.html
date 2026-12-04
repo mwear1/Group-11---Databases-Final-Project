@@ -8,9 +8,35 @@
 <div class="card mb-4">
     <div class="card-body">
         <h4>My Courses</h4>
-        <p class="text-body-secondary">
-            View your enrolled courses by semester.
-        </p>
+
+        {% if courses %}
+            <div class="table-responsive">
+                <table class="table table-hover">
+                    <thead>
+                        <tr>
+                            <th>Course</th>
+                            <th>Title</th>
+                            <th>Section</th>
+                            <th>Semester</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for course in courses %}
+                        <tr>
+                            <td>{{ course.course_id }}</td>
+                            <td>{{ course.title }}</td>
+                            <td>{{ course.sec_id }}</td>
+                            <td>{{ course.semester }} {{ course.year }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <p class="text-body-secondary">
+                You are not enrolled in any courses.
+            </p>
+        {% endif %}
     </div>
 </div>
 
@@ -18,8 +44,61 @@
     <div class="card-body">
         <h4>Course Registration</h4>
         <p class="text-body-secondary">
-            Register or drop courses for the upcoming semester.
+            Select a course section to register.
         </p>
+
+        {% if available_sections %}
+        <form id="registration-form">
+            <select id="registration-section" class="form-select mb-3" required>
+                <option value="">Choose a section</option>
+                {% for section in available_sections %}
+                <option value="{{ section.course_id }}|{{ section.sec_id }}|{{ section.semester }}|{{ section.year }}">
+                    {{ section.course_id }} - {{ section.title }}
+                    (Section {{ section.sec_id }}, {{ section.semester }} {{ section.year }})
+                </option>
+                {% endfor %}
+            </select>
+
+            <button type="submit" class="btn btn-primary">
+                Register
+            </button>
+        </form>
+        <p id="registration-message" class="mt-2"></p>
+        {% else %}
+        <p class="text-body-secondary">
+            No additional course sections available.
+        </p>
+        {% endif %}
+        <hr class="my-4">
+
+        <h5>Drop a Course</h5>
+        <p class="text-body-secondary">
+            Select an enrolled course to drop.
+        </p>
+
+        {% if droppable_courses %}
+        <form id="drop-form">
+            <select id="drop-section" class="form-select mb-3" required>
+                <option value="">Choose a course</option>
+                {% for course in droppable_courses %}
+                <option value="{{ course.course_id }}|{{ course.sec_id }}|{{ course.semester }}|{{ course.year }}">
+                    {{ course.course_id }} - {{ course.title }}
+                    (Section {{ course.sec_id }}, {{ course.semester }} {{ course.year }})
+                </option>
+                {% endfor %}
+            </select>
+
+            <button type="submit" class="btn btn-outline-danger">
+                Drop Course
+            </button>
+        </form>
+
+        <p id="drop-message" class="mt-2"></p>
+        {% else %}
+        <p class="text-body-secondary">
+            No courses available to drop.
+        </p>
+        {% endif %}
     </div>
 </div>
 
@@ -49,4 +128,70 @@
         </p>
     </div>
 </div>
+
+<script>
+    const registrationForm = document.getElementById("registration-form");
+
+    if (registrationForm) {
+        registrationForm.addEventListener("submit", async function(event) {
+            event.preventDefault();
+
+            const value = document.getElementById("registration-section").value;
+            const [course_id, sec_id, semester, year] = value.split("|");
+
+            const response = await fetch("/student/courses/register", {
+                method: "POST",
+                body: new URLSearchParams({
+                    course_id,
+                    sec_id,
+                    semester,
+                    year
+                })
+            });
+
+            const result = await response.json();
+
+            if (response.ok) {
+                window.location.reload();
+            } else {
+                document.getElementById("registration-message").textContent =
+                    result.error || "Registration failed.";
+            }
+        });
+    }
+
+    const dropForm = document.getElementById("drop-form");
+
+    if (dropForm) {
+        dropForm.addEventListener("submit", async function(event) {
+            event.preventDefault();
+
+            const value = document.getElementById("drop-section").value;
+            const [course_id, sec_id, semester, year] = value.split("|");
+
+            if (!confirm("Are you sure you want to drop this course?")) {
+                return;
+            }
+
+            const response = await fetch("/student/courses/drop", {
+                method: "POST",
+                body: new URLSearchParams({
+                    course_id,
+                    sec_id,
+                    semester,
+                    year
+                })
+            });
+
+            const result = await response.json();
+
+            if (response.ok) {
+                window.location.reload();
+            } else {
+                document.getElementById("drop-message").textContent =
+                    result.error || "Unable to drop course.";
+            }
+        });
+    }
+</script>
 {% endblock %}

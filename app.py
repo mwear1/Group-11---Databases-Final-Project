@@ -1,5 +1,6 @@
 import os
 from flask import Flask, request, session, redirect, url_for, render_template, abort, jsonify
+from mysql.connector import Error, IntegrityError, DataError
 from werkzeug.security import check_password_hash
 from dotenv import load_dotenv
 from db import get_connection
@@ -10,23 +11,22 @@ app = Flask(__name__)
 app.secret_key = os.environ["SECRET_KEY"]
 
 
+@app.errorhandler(Error)
+def handle_database_error(error):
+    app.logger.error("Database error: %s", error)
+
+    if isinstance(error, IntegrityError):
+        return jsonify({"error": "Database constraint violation"}), 409
+
+    if isinstance(error, DataError):
+        return jsonify({"error": "Invalid database value"}), 400
+
+    return jsonify({"error": "Database operation failed"}), 500
+
+
 @app.route("/")
 def home():
     return render_template("index.html")
-
-
-@app.route("/db-test")
-def db_test():
-    conn = get_connection()
-    cursor = conn.cursor()
-
-    try:
-        cursor.execute("SELECT COUNT(*) FROM student")
-        count = cursor.fetchone()[0]
-        return f"Students: {count}"
-    finally:
-        cursor.close()
-        conn.close()
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -979,6 +979,178 @@ def delete_student(student_id):
     return jsonify({"message": "Student deleted successfully"})
 
 
+
+@app.route("/admin/instructors/<instructor_id>/sections")
+def get_instructor_sections(instructor_id):
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "admin":
+        abort(403)
+
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+
+    try:
+        cursor.execute(
+            "CALL GetInstructorSections(%s)",
+            (instructor_id,)
+        )
+        sections = cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
+
+    return jsonify(sections)
+
+
+@app.route("/admin/instructors/<instructor_id>/assign", methods=["POST"])
+def assign_instructor(instructor_id):
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "admin":
+        abort(403)
+
+    course_id = request.form.get("course_id")
+    sec_id = request.form.get("sec_id")
+    semester = request.form.get("semester")
+    year = request.form.get("year")
+
+    if not all([course_id, sec_id, semester, year]):
+        return jsonify({"error": "All fields are required"}), 400
+
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    try:
+        cursor.callproc(
+            "AssignInstructor",
+            (instructor_id, course_id, sec_id, semester, year)
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
+    return jsonify({"message": "Instructor assigned successfully"}), 201
+
+
+@app.route("/admin/instructors/<instructor_id>/remove-assignment", methods=["POST"])
+def remove_instructor_assignment(instructor_id):
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "admin":
+        abort(403)
+
+    course_id = request.form.get("course_id")
+    sec_id = request.form.get("sec_id")
+    semester = request.form.get("semester")
+    year = request.form.get("year")
+
+    if not all([course_id, sec_id, semester, year]):
+        return jsonify({"error": "All fields are required"}), 400
+
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    try:
+        cursor.callproc(
+            "RemoveInstructorAssignment",
+            (instructor_id, course_id, sec_id, semester, year)
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
+    return jsonify({"message": "Instructor assignment removed successfully"})
+
+
+@app.route("/admin/instructors/<instructor_id>/reassign", methods=["POST"])
+def reassign_instructor(instructor_id):
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "admin":
+        abort(403)
+
+    new_instructor_id = request.form.get("new_instructor_id")
+    course_id = request.form.get("course_id")
+    sec_id = request.form.get("sec_id")
+    semester = request.form.get("semester")
+    year = request.form.get("year")
+
+    if not all([new_instructor_id, course_id, sec_id, semester, year]):
+        return jsonify({"error": "All fields are required"}), 400
+
+    if new_instructor_id == instructor_id:
+        return jsonify({"error": "Select a different instructor"}), 400
+
+    conn = get_connection()
+    cursor = conn.cursor(buffered=True)
+
+    try:
+        cursor.execute(
+            """
+            SELECT 1 FROM teaches
+            WHERE ID = %s AND course_id = %s
+              AND sec_id = %s AND semester = %s AND year = %s
+            """,
+            (instructor_id, course_id, sec_id, semester, year)
+        )
+
+        if not cursor.fetchone():
+            return jsonify({"error": "Assignment not found"}), 404
+
+        cursor.execute(
+            "SELECT 1 FROM instructor WHERE ID = %s",
+            (new_instructor_id,)
+        )
+
+        if not cursor.fetchone():
+            return jsonify({"error": "New instructor not found"}), 404
+
+        cursor.execute(
+            """
+            SELECT 1 FROM teaches
+            WHERE ID = %s AND course_id = %s
+              AND sec_id = %s AND semester = %s AND year = %s
+            """,
+            (new_instructor_id, course_id, sec_id, semester, year)
+        )
+
+        if cursor.fetchone():
+            return jsonify({"error": "Instructor already assigned"}), 409
+
+        cursor.execute(
+            """
+            UPDATE teaches
+            SET ID = %s
+            WHERE ID = %s AND course_id = %s
+              AND sec_id = %s AND semester = %s AND year = %s
+            """,
+            (new_instructor_id, instructor_id, course_id, sec_id, semester, year)
+        )
+
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
+    return jsonify({"message": "Instructor reassigned successfully"})
+
+
 @app.route("/instructor")
 def instructor():
     if "user_id" not in session:
@@ -990,6 +1162,401 @@ def instructor():
     return "Instructor Dashboard"
 
 
+@app.route("/instructor/sections")
+def instructor_sections():
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "instructor":
+        abort(403)
+
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True, buffered=True)
+
+    try:
+        cursor.execute(
+            "SELECT instructor_id FROM users WHERE user_id = %s",
+            (session["user_id"],)
+        )
+        user = cursor.fetchone()
+
+        if not user or not user["instructor_id"]:
+            abort(403)
+
+        cursor.execute(
+            "CALL GetInstructorSections(%s)",
+            (user["instructor_id"],)
+        )
+        sections = cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
+
+    return jsonify(sections)
+
+
+@app.route("/instructor/sections/<course_id>/<sec_id>/<semester>/<int:year>/roster")
+def instructor_section_roster(course_id, sec_id, semester, year):
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "instructor":
+        abort(403)
+
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True, buffered=True)
+
+    try:
+        cursor.execute(
+            """
+            SELECT 1 FROM users AS u
+            JOIN teaches AS t ON u.instructor_id = t.ID
+            WHERE u.user_id = %s
+              AND t.course_id = %s
+              AND t.sec_id = %s
+              AND t.semester = %s
+              AND t.year = %s
+            """,
+            (session["user_id"], course_id, sec_id, semester, year)
+        )
+
+        if not cursor.fetchone():
+            abort(403)
+
+        cursor.execute(
+            "CALL GetSectionRoster(%s, %s, %s, %s)",
+            (course_id, sec_id, semester, year)
+        )
+        students = cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
+
+    return jsonify(students)
+
+
+@app.route("/instructor/sections/<course_id>/<sec_id>/<semester>/<int:year>/grades/<student_id>", methods=["POST"])
+def instructor_give_grade(course_id, sec_id, semester, year, student_id):
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "instructor":
+        abort(403)
+    
+    grade = request.form.get("grade", "").strip().upper()
+
+    valid_grades = {
+        "A+", "A", "A-",
+        "B+", "B", "B-",
+        "C+", "C", "C-",
+        "D+", "D", "D-",
+        "F"
+    }
+
+    if grade not in valid_grades:
+        return jsonify({"error": "Invalid grade"}), 400
+
+    conn = get_connection()
+    cursor = conn.cursor(buffered=True)
+
+    try:
+        cursor.execute(
+            """
+            SELECT 1 FROM users AS u
+            JOIN teaches AS t ON u.instructor_id = t.ID
+            WHERE u.user_id = %s
+              AND t.course_id = %s
+              AND t.sec_id = %s
+              AND t.semester = %s
+              AND t.year = %s
+            """,
+            (session["user_id"], course_id, sec_id, semester, year)
+        )
+
+        if not cursor.fetchone():
+            abort(403)
+
+        cursor.execute(
+            """
+            SELECT 1 FROM takes
+            WHERE ID = %s AND course_id = %s
+              AND sec_id = %s AND semester = %s AND year = %s
+            """,
+            (student_id, course_id, sec_id, semester, year)
+        )
+
+        if not cursor.fetchone():
+            return jsonify({"error": "Enrollment not found"}), 404
+
+        cursor.callproc(
+            "GiveGrade",
+            (student_id, course_id, sec_id, semester, year, grade)
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
+    return jsonify({"message": "Grade saved successfully"})
+
+
+@app.route("/instructor/advising/<student_id>/add", methods=["POST"])
+def instructor_add_advisor(student_id):
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "instructor":
+        abort(403)
+
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True, buffered=True)
+
+    try:
+        cursor.execute(
+            "SELECT instructor_id FROM users WHERE user_id = %s",
+            (session["user_id"],)
+        )
+        user = cursor.fetchone()
+
+        if not user or not user["instructor_id"]:
+            abort(403)
+
+        cursor.callproc(
+            "AssignAdvisor",
+            (student_id, user["instructor_id"])
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
+    return jsonify({"message": "Student advising assignment created successfully"}), 201
+
+
+@app.route("/instructor/advising/<student_id>/remove", methods=["POST"])
+def instructor_remove_advisor(student_id):
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "instructor":
+        abort(403)
+
+    conn = get_connection()
+    cursor = conn.cursor(buffered=True)
+
+    try:
+        cursor.execute(
+            """
+            SELECT 1 FROM advisor AS a
+            JOIN users AS u ON a.i_ID = u.instructor_id
+            WHERE a.s_ID = %s AND u.user_id = %s
+            """,
+            (student_id, session["user_id"])
+        )
+
+        if not cursor.fetchone():
+            abort(403)
+
+        cursor.callproc("RemoveAdvisor", (student_id,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
+    return jsonify({"message": "Student advising assignment removed successfully"})
+
+
+@app.route("/instructor/courses/<course_id>/prerequisites", methods=["POST"])
+def instructor_add_prerequisite(course_id):
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "instructor":
+        abort(403)
+
+    prereq_id = request.form.get("prereq_id")
+
+    if not prereq_id or prereq_id == course_id:
+        return jsonify({"error": "Invalid prerequisite"}), 400
+
+    conn = get_connection()
+    cursor = conn.cursor(buffered=True)
+
+    try:
+        cursor.execute(
+            """
+            SELECT 1 FROM users AS u
+            JOIN teaches AS t ON u.instructor_id = t.ID
+            WHERE u.user_id = %s AND t.course_id = %s
+            LIMIT 1
+            """,
+            (session["user_id"], course_id)
+        )
+
+        if not cursor.fetchone():
+            abort(403)
+
+        cursor.callproc(
+            "AddPrerequisite",
+            (course_id, prereq_id)
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
+    return jsonify({"message": "Prerequisite added successfully"}), 201
+
+
+@app.route("/instructor/courses/<course_id>/prerequisites/<prereq_id>/remove", methods=["POST"])
+def instructor_remove_prerequisite(course_id, prereq_id):
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "instructor":
+        abort(403)
+
+    conn = get_connection()
+    cursor = conn.cursor(buffered=True)
+
+    try:
+        cursor.execute(
+            """
+            SELECT 1 FROM users AS u
+            JOIN teaches AS t ON u.instructor_id = t.ID
+            WHERE u.user_id = %s AND t.course_id = %s
+            LIMIT 1
+            """,
+            (session["user_id"], course_id)
+        )
+
+        if not cursor.fetchone():
+            abort(403)
+
+        cursor.callproc(
+            "RemovePrerequisite",
+            (course_id, prereq_id)
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
+    return jsonify({"message": "Prerequisite removed successfully"})
+
+
+@app.route("/instructor/sections/<course_id>/<sec_id>/<semester>/<int:year>/students/<student_id>/remove", methods=["POST"])
+def instructor_remove_student(course_id, sec_id, semester, year, student_id):
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "instructor":
+        abort(403)
+
+    conn = get_connection()
+    cursor = conn.cursor(buffered=True)
+
+    try:
+        cursor.execute(
+            """
+            SELECT 1 FROM users AS u
+            JOIN teaches AS t ON u.instructor_id = t.ID
+            WHERE u.user_id = %s
+              AND t.course_id = %s
+              AND t.sec_id = %s
+              AND t.semester = %s
+              AND t.year = %s
+            """,
+            (session["user_id"], course_id, sec_id, semester, year)
+        )
+
+        if not cursor.fetchone():
+            abort(403)
+
+        cursor.execute(
+            """
+            SELECT 1 FROM takes
+            WHERE ID = %s AND course_id = %s
+              AND sec_id = %s AND semester = %s AND year = %s
+            """,
+            (student_id, course_id, sec_id, semester, year)
+        )
+
+        if not cursor.fetchone():
+            return jsonify({"error": "Enrollment not found"}), 404
+
+        cursor.callproc(
+            "DropEnrollment",
+            (student_id, course_id, sec_id, semester, year)
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
+    return jsonify({"message": "Student removed from section successfully"})
+
+
+@app.route("/instructor/profile/update", methods=["POST"])
+def instructor_update_profile():
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "instructor":
+        abort(403)
+
+    name = request.form.get("name", "").strip()
+
+    if not name or len(name) > 20:
+        return jsonify({"error": "Invalid name"}), 400
+
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    try:
+        cursor.execute(
+            """
+            UPDATE instructor AS i
+            JOIN users AS u ON i.ID = u.instructor_id
+            SET i.name = %s
+            WHERE u.user_id = %s AND u.role = 'instructor'
+            """,
+            (name, session["user_id"])
+        )
+
+        if cursor.rowcount == 0:
+            return jsonify({"error": "Instructor not found or unchanged"}), 404
+
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
+    return jsonify({"message": "Profile updated successfully"})
+
+
+
 @app.route("/student")
 def student():
     if "user_id" not in session:
@@ -998,7 +1565,417 @@ def student():
     if session.get("role") != "student":
         abort(403)
 
-    return render_template("student.html", student_name="Student") # temporary placeholder
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+
+    try:
+        cursor.execute(
+            """
+            SELECT s.ID, s.name
+            FROM student AS s
+            JOIN users AS u ON s.ID = u.student_id
+            WHERE u.user_id = %s AND u.role = 'student'
+            """,
+            (session["user_id"],)
+        )
+        student = cursor.fetchone()
+
+        if not student:
+            abort(403)
+
+        cursor.execute(
+            """
+            SELECT t.course_id, c.title, t.sec_id,
+                t.semester, t.year, t.grade
+            FROM takes AS t
+            JOIN course AS c ON t.course_id = c.course_id
+            WHERE t.ID = %s
+            ORDER BY t.year, t.semester, t.course_id
+            """,
+            (student["ID"],)
+        )
+        courses = cursor.fetchall()
+
+        droppable_courses = [course for course in courses if course["grade"] is None]
+
+        cursor.execute(
+            """
+            SELECT s.course_id, c.title, s.sec_id, s.semester, s.year
+            FROM section AS s
+            JOIN course AS c ON s.course_id = c.course_id
+            WHERE NOT EXISTS (
+                SELECT 1 FROM takes AS t
+                WHERE t.ID = %s
+                  AND t.course_id = s.course_id
+                  AND t.sec_id = s.sec_id
+                  AND t.semester = s.semester
+                  AND t.year = s.year
+            )
+            ORDER BY s.year, s.semester, s.course_id, s.sec_id
+            """,
+            (student["ID"],)
+        )
+        available_sections = cursor.fetchall()
+
+    finally:
+        cursor.close()
+        conn.close()
+
+    
+    return render_template(
+        "student.html",
+        student_name=student["name"],
+        courses=courses,
+        available_sections=available_sections,
+        droppable_courses=droppable_courses
+    )
+
+
+@app.route("/student/courses")
+def student_courses():
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "student":
+        abort(403)
+
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True, buffered=True)
+
+    try:
+        cursor.execute(
+            "SELECT student_id FROM users WHERE user_id = %s",
+            (session["user_id"],)
+        )
+        user = cursor.fetchone()
+
+        if not user or not user["student_id"]:
+            abort(403)
+
+        cursor.execute(
+            "CALL GetStudentEnrollments(%s)",
+            (user["student_id"],)
+        )
+        courses = cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
+
+    return jsonify(courses)
+
+
+@app.route("/student/courses/register", methods=["POST"])
+def student_register_course():
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "student":
+        abort(403)
+
+    course_id = request.form.get("course_id")
+    sec_id = request.form.get("sec_id")
+    semester = request.form.get("semester")
+    year = request.form.get("year")
+
+    if not all([course_id, sec_id, semester, year]):
+        return jsonify({"error": "All fields are required"}), 400
+
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True, buffered=True)
+
+    try:
+        cursor.execute(
+            "SELECT student_id FROM users WHERE user_id = %s",
+            (session["user_id"],)
+        )
+        user = cursor.fetchone()
+
+        if not user or not user["student_id"]:
+            abort(403)
+
+        student_id = user["student_id"]
+
+        cursor.execute(
+            """
+            SELECT 1 FROM section
+            WHERE course_id = %s AND sec_id = %s
+              AND semester = %s AND year = %s
+            """,
+            (course_id, sec_id, semester, year)
+        )
+
+        if not cursor.fetchone():
+            return jsonify({"error": "Section not found"}), 404
+
+        cursor.execute(
+            """
+            SELECT 1 FROM takes
+            WHERE ID = %s AND course_id = %s
+              AND sec_id = %s AND semester = %s AND year = %s
+            """,
+            (student_id, course_id, sec_id, semester, year)
+        )
+
+        if cursor.fetchone():
+            return jsonify({"error": "Already enrolled"}), 409
+
+        cursor.callproc(
+            "EnrollStudent",
+            (student_id, course_id, sec_id, semester, year)
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
+    return jsonify({"message": "Course registration successful"}), 201
+
+
+@app.route("/student/courses/drop", methods=["POST"])
+def student_drop_course():
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "student":
+        abort(403)
+
+    course_id = request.form.get("course_id")
+    sec_id = request.form.get("sec_id")
+    semester = request.form.get("semester")
+    year = request.form.get("year")
+
+    if not all([course_id, sec_id, semester, year]):
+        return jsonify({"error": "All fields are required"}), 400
+
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True, buffered=True)
+
+    try:
+        cursor.execute(
+            "SELECT student_id FROM users WHERE user_id = %s",
+            (session["user_id"],)
+        )
+        user = cursor.fetchone()
+
+        if not user or not user["student_id"]:
+            abort(403)
+
+        student_id = user["student_id"]
+
+        cursor.execute(
+            """
+            SELECT grade FROM takes
+            WHERE ID = %s AND course_id = %s
+              AND sec_id = %s AND semester = %s AND year = %s
+            """,
+            (student_id, course_id, sec_id, semester, year)
+        )
+        
+        enrollment = cursor.fetchone()
+
+        if not enrollment:
+            return jsonify({"error": "Enrollment not found"}), 404
+
+        if enrollment["grade"] is not None:
+            return jsonify({"error": "Cannot drop a graded course"}), 409
+
+        cursor.callproc(
+            "DropEnrollment",
+            (student_id, course_id, sec_id, semester, year)
+        )
+        conn.commit()
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
+        cursor.close()
+        conn.close()
+
+    return jsonify({"message": "Course dropped successfully"})
+
+
+@app.route("/student/grades")
+def student_grades():
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "student":
+        abort(403)
+
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True, buffered=True)
+
+    try:
+        cursor.execute(
+            "SELECT student_id FROM users WHERE user_id = %s",
+            (session["user_id"],)
+        )
+        user = cursor.fetchone()
+
+        if not user or not user["student_id"]:
+            abort(403)
+
+        cursor.execute(
+            "CALL GetStudentGrades(%s)",
+            (user["student_id"],)
+        )
+        grades = cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
+
+    return jsonify(grades)
+
+
+@app.route("/student/schedule")
+def student_schedule():
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "student":
+        abort(403)
+
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+
+    try:
+        cursor.execute(
+            """
+            SELECT s.course_id, c.title, s.sec_id,
+                   s.semester, s.year, s.building,
+                   s.room_number, s.time_slot_id,
+                   tm.day, tm.start_hr, tm.start_min,
+                   tm.end_hr, tm.end_min
+            FROM users AS u
+            JOIN takes AS t ON u.student_id = t.ID
+            JOIN section AS s
+              ON t.course_id = s.course_id
+              AND t.sec_id = s.sec_id
+              AND t.semester = s.semester
+              AND t.year = s.year
+            JOIN course AS c ON s.course_id = c.course_id
+            LEFT JOIN time_slot_meeting AS tm
+              ON s.time_slot_id = tm.time_slot_id
+            WHERE u.user_id = %s AND u.role = 'student'
+            ORDER BY s.year, s.semester, s.course_id, tm.day
+            """,
+            (session["user_id"],)
+        )
+        schedule = cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
+
+    return jsonify(schedule)
+
+
+@app.route("/student/sections")
+def student_sections():
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "student":
+        abort(403)
+
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+
+    try:
+        cursor.execute(
+            """
+            SELECT s.course_id, c.title, s.sec_id,
+                   s.semester, s.year, s.building,
+                   s.room_number, s.time_slot_id
+            FROM section AS s
+            JOIN course AS c ON s.course_id = c.course_id
+            ORDER BY s.year, s.semester, s.course_id, s.sec_id
+            """
+        )
+        sections = cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
+
+    return jsonify(sections)
+
+
+@app.route("/student/advisor")
+def student_advisor():
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "student":
+        abort(403)
+
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+
+    try:
+        cursor.execute(
+            """
+            SELECT i.ID, i.name, i.dept_name
+            FROM users AS u
+            JOIN advisor AS a ON u.student_id = a.s_ID
+            JOIN instructor AS i ON a.i_ID = i.ID
+            WHERE u.user_id = %s AND u.role = 'student'
+            """,
+            (session["user_id"],)
+        )
+        advisor = cursor.fetchone()
+    finally:
+        cursor.close()
+        conn.close()
+
+    if not advisor:
+        return jsonify({"error": "No advisor assigned"}), 404
+
+    return jsonify(advisor)
+
+
+@app.route("/student/profile/update", methods=["POST"])
+def student_update_profile():
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "student":
+        abort(403)
+
+    name = request.form.get("name", "").strip()
+
+    if not name or len(name) > 20:
+        return jsonify({"error": "Invalid name"}), 400
+
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    try:
+        cursor.execute(
+            """
+            UPDATE student AS s
+            JOIN users AS u ON s.ID = u.student_id
+            SET s.name = %s
+            WHERE u.user_id = %s AND u.role = 'student'
+            """,
+            (name, session["user_id"])
+        )
+
+        if cursor.rowcount == 0:
+            return jsonify({"error": "Student not found or unchanged"}), 404
+
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
+    return jsonify({"message": "Profile updated successfully"})
 
 
 @app.route("/logout", methods=["POST"])
@@ -1007,4 +1984,4 @@ def logout():
     return redirect(url_for("login"))
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=False)
