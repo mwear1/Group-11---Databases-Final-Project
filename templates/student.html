@@ -5,11 +5,34 @@
 
 <h1 class="mb-4">Welcome, {{ student_name }}!</h1>
 
-<div class="card mb-4">
+
+<div class="card mb-4" id="my-courses">
     <div class="card-body">
         <h4>My Courses</h4>
 
-        {% if courses %}
+        <form method="GET" action="{{ url_for('student') }}#my-courses" class="row g-2 align-items-end mb-3">
+            <div class="col-sm-6 col-md-4">
+                <label for="term" class="form-label">Semester</label>
+                <select class="form-select" id="term" name="term">
+                    <option value="all" {% if selected_term == 'all' %}selected{% endif %}>
+                        All Semesters
+                    </option>
+                    {% for term in semester_options %}
+                    <option value="{{ term.value }}" {% if selected_term == term.value %}selected{% endif %}>
+                        {{ term.label }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="col-auto">
+                <button type="submit" class="btn btn-primary">
+                    View Courses
+                </button>
+            </div>
+        </form>
+
+        {% if displayed_courses %}
             <div class="table-responsive">
                 <table class="table table-hover">
                     <thead>
@@ -18,15 +41,25 @@
                             <th>Title</th>
                             <th>Section</th>
                             <th>Semester</th>
+                            <th>Status</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {% for course in courses %}
+                        {% for course in displayed_courses %}
                         <tr>
                             <td>{{ course.course_id }}</td>
                             <td>{{ course.title }}</td>
                             <td>{{ course.sec_id }}</td>
                             <td>{{ course.semester }} {{ course.year }}</td>
+                            <td>
+                                {% if course.grade is none %}
+                                    Enrolled
+                                {% elif course.grade == 'F' %}
+                                    Failed
+                                {% else %}
+                                    Completed
+                                {% endif %}
+                            </td>
                         </tr>
                         {% endfor %}
                     </tbody>
@@ -34,7 +67,11 @@
             </div>
         {% else %}
             <p class="text-body-secondary">
-                You are not enrolled in any courses.
+                {% if courses %}
+                    No courses found for the selected semester.
+                {% else %}
+                    You are not enrolled in any courses.
+                {% endif %}
             </p>
         {% endif %}
     </div>
@@ -102,14 +139,133 @@
     </div>
 </div>
 
+
+<div class="card mb-4" id="section-information">
+    <div class="card-body">
+        <h4>Section Information</h4>
+        <p class="text-body-secondary">
+            Select a course section to view its information.
+        </p>
+
+        <form method="GET" action="{{ url_for('student') }}#section-information">
+            <input type="hidden" name="term" value="{{ selected_term }}">
+
+            <label for="section" class="form-label">Course Section</label>
+            <select class="form-select mb-3" id="section" name="section" required>
+                <option value="">Choose a section</option>
+
+                {% for section in sections %}
+                    {% set section_value = section.course_id ~ '|' ~ section.sec_id ~ '|' ~ section.semester ~ '|' ~ section.year %}
+
+                    <option value="{{ section_value }}"
+                        {% if selected_section == section_value %}selected{% endif %}>
+                        {{ section.course_id }} - {{ section.title }}
+                        (Section {{ section.sec_id }}, {{ section.semester }} {{ section.year }})
+                    </option>
+                {% endfor %}
+            </select>
+
+            <button type="submit" class="btn btn-primary">
+                View Section
+            </button>
+        </form>
+
+        {% if section_info %}
+            <hr class="my-4">
+
+            <h5>{{ section_info.course_id }} - {{ section_info.title }}</h5>
+
+            <p><strong>Section:</strong> {{ section_info.sec_id }}</p>
+            <p><strong>Semester:</strong> {{ section_info.semester }} {{ section_info.year }}</p>
+            <p><strong>Building:</strong> {{ section_info.building or "Not assigned" }}</p>
+            <p><strong>Room:</strong> {{ section_info.room_number or "Not assigned" }}</p>
+            <p><strong>Time Slot:</strong> {{ section_info.time_slot_id or "Not assigned" }}</p>
+
+            <h5 class="mt-4">Meeting Schedule</h5>
+
+            {% if section_meetings %}
+                {% set weekdays = {
+                    'M': 'Monday',
+                    'T': 'Tuesday',
+                    'W': 'Wednesday',
+                    'R': 'Thursday',
+                    'F': 'Friday'
+                } %}
+
+                <div class="table-responsive">
+                    <table class="table table-hover">
+                        <thead>
+                            <tr>
+                                <th>Day</th>
+                                <th>Start Time</th>
+                                <th>End Time</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for meeting in section_meetings %}
+                            <tr>
+                                <td>{{ weekdays.get(meeting.day, meeting.day) }}</td>
+                                <td>{{ "%02d:%02d"|format(meeting.start_hr, meeting.start_min) }}</td>
+                                <td>{{ "%02d:%02d"|format(meeting.end_hr, meeting.end_min) }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <p class="text-body-secondary">
+                    No meeting times available.
+                </p>
+            {% endif %}
+        {% elif selected_section %}
+            <p class="text-body-secondary mt-3">
+                Section not found.
+            </p>
+        {% endif %}
+    </div>
+</div>
+
 <div class="card mb-4">
     <div class="card-body">
         <h4>Final Grades</h4>
         <p class="text-body-secondary">
             View your final grades for completed courses.
         </p>
+
+        {% set graded_courses = courses | selectattr('grade', 'ne', none) | list %}
+
+        {% if graded_courses %}
+            <div class="table-responsive">
+                <table class="table table-hover">
+                    <thead>
+                        <tr>
+                            <th>Course</th>
+                            <th>Title</th>
+                            <th>Semester</th>
+                            <th>Grade</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for course in graded_courses %}
+                        <tr>
+                            <td>{{ course.course_id }}</td>
+                            <td>{{ course.title }}</td>
+                            <td>{{ course.semester }} {{ course.year }}</td>
+                            <td>{{ course.grade }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <p class="text-body-secondary">
+                No final grades available.
+            </p>
+        {% endif %}
     </div>
 </div>
+
+
 
 <div class="card mb-4">
     <div class="card-body">
@@ -117,17 +273,65 @@
         <p class="text-body-secondary">
             View your assigned advisor.
         </p>
+
+        {% if advisor %}
+            <p><strong>Name:</strong> {{ advisor.name }}</p>
+            <p><strong>Department:</strong> {{ advisor.dept_name }}</p>
+            <p class="mb-0"><strong>ID:</strong> {{ advisor.ID }}</p>
+        {% else %}
+            <p class="text-body-secondary mb-0">
+                No advisor has been assigned.
+            </p>
+        {% endif %}
     </div>
 </div>
 
-<div class="card mb-4">
+<div class="card mb-4" id="your-information">
     <div class="card-body">
         <h4>Your Information</h4>
         <p class="text-body-secondary">
             View and update your personal information.
         </p>
+
+        {% if request.args.get('profile_status') == 'saved' %}
+            <div class="alert alert-success">
+                Your information has been updated.
+            </div>
+        {% elif request.args.get('profile_status') == 'invalid' %}
+            <div class="alert alert-danger">
+                Please enter a name between 1 and 20 characters.
+            </div>
+        {% elif request.args.get('profile_status') == 'unchanged' %}
+            <div class="alert alert-secondary">
+                No changes were made.
+            </div>
+        {% endif %}
+
+        <p><strong>Student ID:</strong> {{ student_info.ID }}</p>
+        <p><strong>Department:</strong> {{ student_info.dept_name }}</p>
+        <p><strong>Total Credits:</strong> {{ student_info.tot_cred }}</p>
+
+        <hr>
+
+        <h5>Update Your Name</h5>
+
+        <form method="POST" action="{{ url_for('student_update_profile') }}">
+            <input type="hidden" name="from_dashboard" value="1">
+
+            <div class="mb-3">
+                <label for="student-name" class="form-label">
+                    Name
+                </label>
+                <input type="text" class="form-control" id="student-name" name="name" value="{{ student_info.name }}" maxlength="20" required>
+            </div>
+
+            <button type="submit" class="btn btn-primary">
+                Save Changes
+            </button>
+        </form>
     </div>
 </div>
+
 
 <script>
     const registrationForm = document.getElementById("registration-form");

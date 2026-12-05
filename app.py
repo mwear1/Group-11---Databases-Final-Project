@@ -1571,7 +1571,7 @@ def student():
     try:
         cursor.execute(
             """
-            SELECT s.ID, s.name
+            SELECT s.ID, s.name, s.dept_name, s.tot_cred
             FROM student AS s
             JOIN users AS u ON s.ID = u.student_id
             WHERE u.user_id = %s AND u.role = 'student'
@@ -1579,6 +1579,7 @@ def student():
             (session["user_id"],)
         )
         student = cursor.fetchone()
+        
 
         if not student:
             abort(403)
@@ -1595,6 +1596,24 @@ def student():
             (student["ID"],)
         )
         courses = cursor.fetchall()
+        semester_options = []
+
+        for course in courses:
+            term = {
+                "value": f"{course['year']}|{course['semester']}",
+                "label": f"{course['semester']} {course['year']}"
+            }
+
+            if term not in semester_options:
+                semester_options.append(term)
+
+        selected_term = request.args.get("term", "all")
+        displayed_courses = []
+        for course in courses:
+            term = f"{course['year']}|{course['semester']}"
+
+            if selected_term == "all" or term == selected_term:
+                displayed_courses.append(course)
 
         droppable_courses = [course for course in courses if course["grade"] is None]
 
@@ -1616,7 +1635,51 @@ def student():
             (student["ID"],)
         )
         available_sections = cursor.fetchall()
+        
+        cursor.execute(
+            """
+            SELECT s.course_id, c.title, s.sec_id, s.semester, s.year,
+                   s.building, s.room_number, s.time_slot_id
+            FROM section AS s
+            JOIN course AS c ON s.course_id = c.course_id
+            ORDER BY s.year DESC, s.semester, s.course_id, s.sec_id
+            """
+        )
+        sections = cursor.fetchall()
 
+        selected_section = request.args.get("section", "")
+        section_info = None
+        section_meetings = []
+
+        for section in sections:
+            section_value = f"{section['course_id']}|{section['sec_id']}|{section['semester']}|{section['year']}"
+
+            if section_value == selected_section:
+                section_info = section
+
+                cursor.execute(
+                    """
+                    SELECT day, start_hr, start_min, end_hr, end_min
+                    FROM time_slot_meeting
+                    WHERE time_slot_id = %s
+                    ORDER BY day
+                    """,
+                    (section["time_slot_id"],)
+                )
+                section_meetings = cursor.fetchall()
+                break
+
+        
+        cursor.execute(
+            """
+            SELECT i.ID, i.name, i.dept_name
+            FROM advisor AS a
+            JOIN instructor AS i ON a.i_ID = i.ID
+            WHERE a.s_ID = %s
+            """,
+            (student["ID"],)
+        )
+        advisor = cursor.fetchone()
     finally:
         cursor.close()
         conn.close()
@@ -1627,7 +1690,16 @@ def student():
         student_name=student["name"],
         courses=courses,
         available_sections=available_sections,
-        droppable_courses=droppable_courses
+        droppable_courses=droppable_courses,
+        advisor=advisor,
+        student_info=student,
+        displayed_courses=displayed_courses,
+        semester_options=semester_options,
+        selected_term=selected_term,
+        sections=sections,
+        selected_section=selected_section,
+        section_info=section_info,
+        section_meetings=section_meetings
     )
 
 
@@ -1945,9 +2017,13 @@ def student_update_profile():
     if session.get("role") != "student":
         abort(403)
 
+    from_dashboard = request.form.get("from_dashboard") == "1"
     name = request.form.get("name", "").strip()
 
     if not name or len(name) > 20:
+        if from_dashboard:
+            return redirect(url_for("student", profile_status="invalid") + "#your-information")
+
         return jsonify({"error": "Invalid name"}), 400
 
     conn = get_connection()
@@ -1965,6 +2041,9 @@ def student_update_profile():
         )
 
         if cursor.rowcount == 0:
+            if from_dashboard:
+                return redirect(url_for("student", profile_status="unchanged") + "#your-information")
+
             return jsonify({"error": "Student not found or unchanged"}), 404
 
         conn.commit()
@@ -1975,7 +2054,11 @@ def student_update_profile():
         cursor.close()
         conn.close()
 
+    if from_dashboard:
+        return redirect(url_for("student", profile_status="saved") + "#your-information")
+
     return jsonify({"message": "Profile updated successfully"})
+
 
 
 @app.route("/logout", methods=["POST"])
