@@ -1151,6 +1151,7 @@ def reassign_instructor(instructor_id):
     return jsonify({"message": "Instructor reassigned successfully"})
 
 
+
 @app.route("/instructor")
 def instructor():
     if "user_id" not in session:
@@ -1159,8 +1160,188 @@ def instructor():
     if session.get("role") != "instructor":
         abort(403)
 
-    return "Instructor Dashboard"
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
 
+    try:
+        cursor.execute(
+            """
+            SELECT i.ID, i.name, i.dept_name, i.salary
+            FROM instructor AS i
+            JOIN users AS u ON i.ID = u.instructor_id
+            WHERE u.user_id = %s
+            """,
+            (session["user_id"],)
+        )
+        instructor_info = cursor.fetchone()
+
+        if not instructor_info:
+            abort(403)
+
+        cursor.execute(
+            """
+            SELECT s.course_id, c.title, s.sec_id,
+                   s.semester, s.year, s.building, s.room_number
+            FROM teaches AS t
+            JOIN section AS s
+                ON t.course_id = s.course_id
+                AND t.sec_id = s.sec_id
+                AND t.semester = s.semester
+                AND t.year = s.year
+            JOIN course AS c ON s.course_id = c.course_id
+            WHERE t.ID = %s
+            ORDER BY s.year DESC, s.semester, s.course_id
+            """,
+            (instructor_info["ID"],)
+        )
+        sections = cursor.fetchall()
+        
+        selected_section = request.args.get("section", "")
+        roster_section = None
+        roster = []
+
+        for section in sections:
+            section_value = f"{section['course_id']}|{section['sec_id']}|{section['semester']}|{section['year']}"
+
+            if section_value == selected_section:
+                roster_section = section
+
+                
+                cursor.execute(
+                    """
+                    SELECT s.ID, s.name, t.grade
+                    FROM takes AS t
+                    JOIN student AS s ON t.ID = s.ID
+                    WHERE t.course_id = %s
+                      AND t.sec_id = %s
+                      AND t.semester = %s
+                      AND t.year = %s
+                    ORDER BY s.name
+                    """,
+                    (
+                        section["course_id"],
+                        section["sec_id"],
+                        section["semester"],
+                        section["year"]
+                    )
+                )
+                roster = cursor.fetchall()
+                break
+
+        cursor.execute(
+            """
+            SELECT s.ID, s.name
+            FROM advisor AS a
+            JOIN student AS s ON a.s_ID = s.ID
+            WHERE a.i_ID = %s
+            ORDER BY s.name
+            """,
+            (instructor_info["ID"],)
+        )
+        advisees = cursor.fetchall()
+
+        cursor.execute(
+            """
+            SELECT s.ID, s.name
+            FROM student AS s
+            LEFT JOIN advisor AS a ON s.ID = a.s_ID
+            WHERE a.s_ID IS NULL
+            ORDER BY s.name
+            """
+        )
+        unassigned_students = cursor.fetchall()
+
+        taught_courses = []
+
+        for section in sections:
+            course = {
+                "course_id": section["course_id"],
+                "title": section["title"]
+            }
+
+            if course not in taught_courses:
+                taught_courses.append(course)
+
+        selected_course = request.args.get("course", "")
+        selected_course_info = None
+
+        for course in taught_courses:
+            if course["course_id"] == selected_course:
+                selected_course_info = course
+                break
+
+        prerequisites = []
+        available_prerequisites = []
+
+        if selected_course_info:
+            cursor.execute(
+                """
+                SELECT p.prereq_id, c.title
+                FROM prereq AS p
+                JOIN course AS c ON p.prereq_id = c.course_id
+                WHERE p.course_id = %s
+                ORDER BY p.prereq_id
+                """,
+                (selected_course,)
+            )
+            prerequisites = cursor.fetchall()
+
+            cursor.execute(
+                """
+                SELECT c.course_id, c.title
+                FROM course AS c
+                WHERE c.course_id != %s
+                  AND NOT EXISTS (
+                      SELECT 1 FROM prereq AS p
+                      WHERE p.course_id = %s
+                        AND p.prereq_id = c.course_id
+                  )
+                ORDER BY c.course_id
+                """,
+                (selected_course, selected_course)
+            )
+            available_prerequisites = cursor.fetchall()
+
+    finally:
+        cursor.close()
+        conn.close()
+
+    semester_options = []
+    for section in sections:
+        term = {
+            "value": f"{section['year']}|{section['semester']}",
+            "label": f"{section['semester']} {section['year']}"
+        }
+
+        if term not in semester_options:
+            semester_options.append(term)
+
+    selected_term = request.args.get("term", "all")
+    displayed_sections = []
+
+    for section in sections:
+        term = f"{section['year']}|{section['semester']}"
+
+        if selected_term == "all" or term == selected_term:
+            displayed_sections.append(section)
+
+    return render_template(
+        "instructor.html",
+        instructor_info=instructor_info,
+        displayed_sections=displayed_sections,
+        semester_options=semester_options,
+        selected_term=selected_term,
+        selected_section=selected_section,
+        roster_section=roster_section,
+        roster=roster,
+        advisees=advisees,
+        unassigned_students=unassigned_students,
+        taught_courses=taught_courses,
+        selected_course=selected_course,
+        selected_course_info=selected_course_info,
+        prerequisites=prerequisites,
+        available_prerequisites=available_prerequisites
+    )
 
 @app.route("/instructor/sections")
 def instructor_sections():
@@ -1662,7 +1843,7 @@ def student():
                     SELECT day, start_hr, start_min, end_hr, end_min
                     FROM time_slot_meeting
                     WHERE time_slot_id = %s
-                    ORDER BY day
+                    ORDER BY FIELD(day, 'M', 'T', 'W', 'R', 'F')
                     """,
                     (section["time_slot_id"],)
                 )
@@ -2017,13 +2198,9 @@ def student_update_profile():
     if session.get("role") != "student":
         abort(403)
 
-    from_dashboard = request.form.get("from_dashboard") == "1"
     name = request.form.get("name", "").strip()
 
     if not name or len(name) > 20:
-        if from_dashboard:
-            return redirect(url_for("student", profile_status="invalid") + "#your-information")
-
         return jsonify({"error": "Invalid name"}), 400
 
     conn = get_connection()
@@ -2041,9 +2218,6 @@ def student_update_profile():
         )
 
         if cursor.rowcount == 0:
-            if from_dashboard:
-                return redirect(url_for("student", profile_status="unchanged") + "#your-information")
-
             return jsonify({"error": "Student not found or unchanged"}), 404
 
         conn.commit()
@@ -2054,12 +2228,7 @@ def student_update_profile():
         cursor.close()
         conn.close()
 
-    if from_dashboard:
-        return redirect(url_for("student", profile_status="saved") + "#your-information")
-
     return jsonify({"message": "Profile updated successfully"})
-
-
 
 @app.route("/logout", methods=["POST"])
 def logout():

@@ -1,0 +1,635 @@
+{% extends "include/layout.html" %}
+{% block title %}Instructor Dashboard{% endblock %}
+{% block content %}
+
+<h1 class="mb-4">Welcome, {{ instructor_info.name }}!</h1>
+
+<div class="card mb-4" id="my-sections">
+    <div class="card-body">
+        <h4>My Sections</h4>
+        <p class="text-body-secondary">
+            View the course sections you are teaching.
+        </p>
+
+        <form method="GET" action="{{ url_for('instructor') }}#my-sections" class="row g-2 align-items-end mb-3">
+            <div class="col-sm-6 col-md-4">
+                <label for="term" class="form-label">Semester</label>
+                <select class="form-select" id="term" name="term">
+                    <option value="all" {% if selected_term == 'all' %}selected{% endif %}>
+                        All Semesters
+                    </option>
+
+                    {% for term in semester_options %}
+                    <option value="{{ term.value }}" {% if selected_term == term.value %}selected{% endif %}>
+                        {{ term.label }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="col-auto">
+                <button type="submit" class="btn btn-primary">
+                    View Sections
+                </button>
+            </div>
+        </form>
+
+        {% if displayed_sections %}
+            <div class="table-responsive">
+                <table class="table table-hover">
+                    <thead>
+                        <tr>
+                            <th>Course</th>
+                            <th>Title</th>
+                            <th>Section</th>
+                            <th>Semester</th>
+                            <th>Building</th>
+                            <th>Room</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for section in displayed_sections %}
+                        <tr>
+                            <td>{{ section.course_id }}</td>
+                            <td>{{ section.title }}</td>
+                            <td>{{ section.sec_id }}</td>
+                            <td>{{ section.semester }} {{ section.year }}</td>
+                            <td>{{ section.building or "Not assigned" }}</td>
+                            <td>{{ section.room_number or "Not assigned" }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <p class="text-body-secondary">
+                No sections found for the selected semester.
+            </p>
+        {% endif %}
+    </div>
+</div>
+
+{% set grade_options = ['A+', 'A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'C-', 'D+', 'D', 'D-', 'F'] %}
+
+<div class="card mb-4" id="section-roster">
+    <div class="card-body">
+        <h4>Section Roster</h4>
+        <p class="text-body-secondary">
+            Select one of your sections to view its enrolled students.
+        </p>
+
+        <form method="GET" action="{{ url_for('instructor') }}#section-roster">
+            <input type="hidden" name="term" value="{{ selected_term }}">
+
+            <label for="roster-section" class="form-label">
+                Course Section
+            </label>
+
+            <select class="form-select mb-3" id="roster-section" name="section" required>
+                <option value="">Choose a section</option>
+
+                {% for section in displayed_sections %}
+                    {% set section_value = section.course_id ~ '|' ~ section.sec_id ~ '|' ~ section.semester ~ '|' ~ section.year %}
+
+                    <option value="{{ section_value }}"
+                        {% if selected_section == section_value %}selected{% endif %}>
+                        {{ section.course_id }} - {{ section.title }}
+                        (Section {{ section.sec_id }}, {{ section.semester }} {{ section.year }})
+                    </option>
+                {% endfor %}
+            </select>
+
+            <button type="submit" class="btn btn-primary">
+                View Roster
+            </button>
+        </form>
+
+        {% if roster_section %}
+            <hr class="my-4">
+
+            <h5>
+                {{ roster_section.course_id }} - {{ roster_section.title }}
+            </h5>
+
+            <p class="text-body-secondary">
+                Section {{ roster_section.sec_id }},
+                {{ roster_section.semester }} {{ roster_section.year }}
+            </p>
+
+            {% if roster %}
+                <div class="table-responsive">
+                    <table class="table table-hover">
+                        <thead>
+                            <tr>
+                                <th>Student ID</th>
+                                <th>Student Name</th>
+                                <th>Grade</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for student in roster %}
+                            <tr>
+                                <td>{{ student.ID }}</td>
+                                <td>{{ student.name }}</td>
+                                <td>
+                                    <form method="POST"
+                                        action="{{ url_for('instructor_give_grade',
+                                            course_id=roster_section.course_id,
+                                            sec_id=roster_section.sec_id,
+                                            semester=roster_section.semester,
+                                            year=roster_section.year,
+                                            student_id=student.ID) }}"
+                                        class="grade-form d-flex gap-2">
+
+                                        <select name="grade" class="form-select form-select-sm" required>
+                                            <option value="">Select grade</option>
+
+                                            {% for grade in grade_options %}
+                                            <option value="{{ grade }}"
+                                                {% if student.grade == grade %}selected{% endif %}>
+                                                {{ grade }}
+                                            </option>
+                                            {% endfor %}
+                                        </select>
+
+                                        <button type="submit" class="btn btn-primary btn-sm">
+                                            Save
+                                        </button>
+                                    </form>
+                                </td>
+                                <td>
+                                    <form class="remove-student-form"
+                                        method="POST"
+                                        action="{{ url_for('instructor_remove_student',
+                                            course_id=roster_section.course_id,
+                                            sec_id=roster_section.sec_id,
+                                            semester=roster_section.semester,
+                                            year=roster_section.year,
+                                            student_id=student.ID) }}">
+
+                                        <button type="submit" class="btn btn-outline-danger btn-sm">
+                                            Remove
+                                        </button>
+                                    </form>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+
+                <p id="roster-message"
+                    class="mt-2 {% if request.args.get('remove_status') == 'removed' %}text-success{% endif %}">
+                    {% if request.args.get('remove_status') == 'removed' %}
+                        Student removed successfully.
+                    {% endif %}
+                </p>
+            {% else %}
+                <p class="text-body-secondary">
+                    No students are enrolled in this section.
+                </p>
+            {% endif %}
+        {% endif %}
+    </div>
+</div>
+
+<div class="card mb-4" id="advisor-management">
+    <div class="card-body">
+        <h4>Advisor Management</h4>
+        <p class="text-body-secondary">
+            Manage students assigned to you as their advisor.
+        </p>
+
+        <p id="advisor-message" class="text-danger"></p>
+
+        <h5>My Advisees</h5>
+
+        {% if advisees %}
+        <div class="table-responsive">
+            <table class="table table-hover">
+                <thead>
+                    <tr>
+                        <th>Student ID</th>
+                        <th>Student Name</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for student in advisees %}
+                    <tr>
+                        <td>{{ student.ID }}</td>
+                        <td>{{ student.name }}</td>
+                        <td>
+                            <form class="advisor-form"
+                                  data-operation="remove"
+                                  method="POST"
+                                  action="{{ url_for('instructor_remove_advisor', student_id=student.ID) }}">
+                                <button type="submit" class="btn btn-outline-danger btn-sm">
+                                    Remove
+                                </button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="text-body-secondary">
+            You currently have no advisees.
+        </p>
+        {% endif %}
+
+        <hr class="my-4">
+
+        <h5>Add an Advisee</h5>
+        <p class="text-body-secondary">
+            Students without an assigned advisor.
+        </p>
+
+        {% if unassigned_students %}
+        <div class="table-responsive">
+            <table class="table table-hover">
+                <thead>
+                    <tr>
+                        <th>Student ID</th>
+                        <th>Student Name</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for student in unassigned_students %}
+                    <tr>
+                        <td>{{ student.ID }}</td>
+                        <td>{{ student.name }}</td>
+                        <td>
+                            <form class="advisor-form"
+                                  method="POST"
+                                  action="{{ url_for('instructor_add_advisor', student_id=student.ID) }}">
+                                <button type="submit" class="btn btn-primary btn-sm">
+                                    Add
+                                </button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="text-body-secondary">
+            All students currently have an advisor.
+        </p>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card mb-4" id="course-prerequisites">
+    <div class="card-body">
+        <h4>Course Prerequisites</h4>
+        <p class="text-body-secondary">
+            View and modify prerequisites for courses you teach.
+        </p>
+
+        <p id="prerequisite-message" class="text-danger"></p>
+
+        <form method="GET" action="{{ url_for('instructor') }}#course-prerequisites">
+            <input type="hidden" name="term" value="{{ selected_term }}">
+            <input type="hidden" name="section" value="{{ selected_section }}">
+
+            <label for="prerequisite-course" class="form-label">
+                Course
+            </label>
+
+            <select class="form-select mb-3" id="prerequisite-course" name="course" required>
+                <option value="">Choose a course</option>
+
+                {% for course in taught_courses %}
+                <option value="{{ course.course_id }}"
+                    {% if selected_course == course.course_id %}selected{% endif %}>
+                    {{ course.course_id }} - {{ course.title }}
+                </option>
+                {% endfor %}
+            </select>
+
+            <button type="submit" class="btn btn-primary">
+                View Prerequisites
+            </button>
+        </form>
+
+        {% if selected_course_info %}
+            <hr class="my-4">
+
+            <h5>
+                {{ selected_course_info.course_id }} -
+                {{ selected_course_info.title }}
+            </h5>
+
+            {% if prerequisites %}
+                <div class="table-responsive">
+                    <table class="table table-hover">
+                        <thead>
+                            <tr>
+                                <th>Course</th>
+                                <th>Title</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for prereq in prerequisites %}
+                            <tr>
+                                <td>{{ prereq.prereq_id }}</td>
+                                <td>{{ prereq.title }}</td>
+                                <td>
+                                    <form class="prerequisite-form" method="POST"
+                                          action="{{ url_for('instructor_remove_prerequisite',
+                                              course_id=selected_course,
+                                              prereq_id=prereq.prereq_id) }}">
+                                        <button type="submit" class="btn btn-outline-danger btn-sm">
+                                            Remove
+                                        </button>
+                                    </form>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <p class="text-body-secondary">
+                    This course has no prerequisites.
+                </p>
+            {% endif %}
+
+            <hr class="my-4">
+
+            <h5>Add a Prerequisite</h5>
+
+            {% if available_prerequisites %}
+                <form class="prerequisite-form" method="POST"
+                      action="{{ url_for('instructor_add_prerequisite', course_id=selected_course) }}">
+
+                    <label for="prereq-id" class="form-label">
+                        Prerequisite Course
+                    </label>
+
+                    <select class="form-select mb-3" id="prereq-id" name="prereq_id" required>
+                        <option value="">Choose a course</option>
+
+                        {% for course in available_prerequisites %}
+                        <option value="{{ course.course_id }}">
+                            {{ course.course_id }} - {{ course.title }}
+                        </option>
+                        {% endfor %}
+                    </select>
+
+                    <button type="submit" class="btn btn-primary">
+                        Add Prerequisite
+                    </button>
+                </form>
+            {% else %}
+                <p class="text-body-secondary">
+                    No additional prerequisites available.
+                </p>
+            {% endif %}
+        {% endif %}
+    </div>
+</div>
+
+<div class="card mb-4" id="instructor-information">
+    <div class="card-body">
+        <h4>Your Information</h4>
+        <p class="text-body-secondary">
+            View and update your personal information.
+        </p>
+
+        <p><strong>Instructor ID:</strong> {{ instructor_info.ID }}</p>
+        <p><strong>Department:</strong> {{ instructor_info.dept_name }}</p>
+        <p><strong>Salary:</strong> ${{ instructor_info.salary }}</p>
+
+        <hr class="my-4">
+
+        <h5>Update Your Name</h5>
+
+        <form id="instructor-profile-form"
+              method="POST"
+              action="{{ url_for('instructor_update_profile') }}">
+
+            <label for="instructor-name" class="form-label">
+                Name
+            </label>
+
+            <input type="text"
+                   class="form-control mb-3"
+                   id="instructor-name"
+                   name="name"
+                   value="{{ instructor_info.name }}"
+                   maxlength="20"
+                   required>
+
+            <button type="submit" class="btn btn-primary">
+                Save Changes
+            </button>
+
+            <p id="profile-message"
+                class="mt-2 {% if request.args.get('profile_status') == 'saved' %}text-success{% endif %}">
+                {% if request.args.get('profile_status') == 'saved' %}
+                    Profile updated successfully.
+                {% endif %}
+            </p>
+        </form>
+    </div>
+</div>
+
+<script>
+    const gradeForms = document.querySelectorAll(".grade-form");
+
+    gradeForms.forEach(function(form) {
+        form.addEventListener("submit", async function(event) {
+            event.preventDefault();
+
+            const message = document.getElementById("roster-message");
+
+            message.textContent = "";
+            message.className = "mt-2";
+
+            const url = new URL(window.location.href);
+            url.searchParams.delete("remove_status");
+            window.history.replaceState(null, "", url.toString());
+
+            try {
+                const response = await fetch(form.action, {
+                    method: "POST",
+                    body: new URLSearchParams(new FormData(form))
+                });
+
+                const result = await response.json();
+
+                if (response.ok) {
+                    message.textContent = result.message || "Grade saved successfully.";
+                    message.className = "text-success mt-2";
+                } else {
+                    message.textContent = result.error || "Unable to save grade.";
+                    message.className = "text-danger mt-2";
+                }
+            } catch (error) {
+                message.textContent = "Unable to complete the request.";
+                message.className = "text-danger mt-2";
+            }
+        });
+    });
+</script>
+
+<script>
+    const removeStudentForms = document.querySelectorAll(".remove-student-form");
+
+    removeStudentForms.forEach(function(form) {
+        form.addEventListener("submit", async function(event) {
+            event.preventDefault();
+
+            if (!confirm("Remove this student from the section?")) {
+                return;
+            }
+
+            const message = document.getElementById("roster-message");
+            message.textContent = "";
+            message.className = "mt-2";
+
+            const url = new URL(window.location.href);
+            url.searchParams.delete("remove_status");
+            window.history.replaceState(null, "", url.toString());
+
+            try {
+                const response = await fetch(form.action, {
+                    method: "POST"
+                });
+
+                const result = await response.json();
+
+                if (response.ok) {
+                    url.searchParams.set("remove_status", "removed");
+                    url.hash = "section-roster";
+
+                    window.history.replaceState(null, "", url.toString());
+                    window.location.reload();
+                } else {
+                    message.textContent =
+                        result.error || "Unable to remove student.";
+                    message.className = "text-danger mt-2";
+                }
+            } catch (error) {
+                message.textContent = "Unable to complete the request.";
+                message.className = "text-danger mt-2";
+            }
+        });
+    });
+</script>
+
+<script>
+    const advisorForms = document.querySelectorAll(".advisor-form");
+
+    advisorForms.forEach(function(form) {
+        form.addEventListener("submit", async function(event) {
+            event.preventDefault();
+
+            if (form.dataset.operation === "remove" &&
+                !confirm("Remove this student as an advisee?")) {
+                return;
+            }
+
+            try {
+                const response = await fetch(form.action, {
+                    method: "POST"
+                });
+
+                const result = await response.json();
+
+                if (response.ok) {
+                    window.location.reload();
+                } else {
+                    document.getElementById("advisor-message").textContent =
+                        result.error || "Advisor update failed.";
+                }
+            } catch (error) {
+                document.getElementById("advisor-message").textContent =
+                    "Unable to complete the request.";
+            }
+        });
+    });
+</script>
+
+<script>
+    const prerequisiteForms = document.querySelectorAll(".prerequisite-form");
+
+    prerequisiteForms.forEach(function(form) {
+        form.addEventListener("submit", async function(event) {
+            event.preventDefault();
+
+            const message = document.getElementById("prerequisite-message");
+            message.textContent = "";
+
+            try {
+                const response = await fetch(form.action, {
+                    method: "POST",
+                    body: new URLSearchParams(new FormData(form))
+                });
+
+                const result = await response.json();
+
+                if (response.ok) {
+                    window.location.reload();
+                } else {
+                    message.textContent =
+                        result.error || "Unable to update prerequisites.";
+                }
+            } catch (error) {
+                message.textContent = "Unable to complete the request.";
+            }
+        });
+    });
+</script>
+
+<script>
+    const profileForm = document.getElementById("instructor-profile-form");
+
+    profileForm.addEventListener("submit", async function(event) {
+        event.preventDefault();
+
+        const message = document.getElementById("profile-message");
+
+        message.textContent = "";
+        message.className = "mt-2";
+
+        const url = new URL(window.location.href);
+        url.searchParams.delete("profile_status");
+        window.history.replaceState(null, "", url.toString());
+
+        try {
+            const response = await fetch(profileForm.action, {
+                method: "POST",
+                body: new URLSearchParams(new FormData(profileForm))
+            });
+
+            const result = await response.json();
+
+            if (response.ok) {
+                url.searchParams.set("profile_status", "saved");
+                window.history.replaceState(null, "", url.toString());
+                window.location.reload();
+            } else {
+                if (result.error === "Instructor not found or unchanged") {
+                    message.textContent = "No changes were made.";
+                } else {
+                    message.textContent = result.error || "Unable to update profile.";
+                }
+
+                message.className = "text-danger mt-2";
+            }
+        } catch (error) {
+            message.textContent = "Unable to complete the request.";
+            message.className = "text-danger mt-2";
+        }
+    });
+</script>
+{% endblock %}
