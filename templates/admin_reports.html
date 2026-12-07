@@ -1,0 +1,332 @@
+{% extends "include/layout.html" %}
+{% block title %}Administrator Reports{% endblock %}
+{% block content %}
+
+
+<h1 class="mb-4">Administrator Reports</h1>
+
+<!-- Average Grade by Department -->
+<div class="card mb-4" id="department-grades">
+    <div class="card-body">
+        <h4>Average Grade by Department</h4>
+        <p class="text-body-secondary">Average student grades based on their department.</p>
+
+        {% if department_grades %}
+            <div class="table-responsive">
+                <table class="table table-hover">
+                    <thead>
+                        <tr>
+                            <th>Department</th>
+                            <th>Students with Grades</th>
+                            <th>Graded Enrollments</th>
+                            <th>Average Grade (GPA)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for department in department_grades %}
+                        <tr>
+                            <td>{{ department.dept_name }}</td>
+                            <td>{{ department.student_count }}</td>
+                            <td>{{ department.grade_count }}</td>
+                            <td>{{ department.average_grade if department.average_grade is not none else 'N/A' }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <p class="text-body-secondary">No departments found.</p>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Average Course Grade Across Semesters -->
+<div class="card mb-4" id="course-average">
+    <div class="card-body">
+        <h4>Average Course Grade Across Semesters</h4>
+        <p class="text-body-secondary">Select a course and a range of semesters to calculate its average grade.</p>
+
+        <form method="GET" action="{{ url_for('admin_reports') }}">
+            <div class="mb-3">
+                <label for="avg-course" class="form-label">Course</label>
+                <select class="form-select" id="avg-course" name="avg_course" required>
+                    <option value="">Choose a course</option>
+                    {% for course in report_courses %}
+                        <option value="{{ course.course_id }}" {% if selected_course == course.course_id %}selected{% endif %}>
+                            {{ course.course_id }} - {{ course.title }}
+                        </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="row">
+                <div class="col-md-6 mb-3">
+                    <label for="avg-start" class="form-label">Starting Semester</label>
+                    <select class="form-select" id="avg-start" name="avg_start" required>
+                        <option value="">Choose a semester</option>
+                        {% for term in report_terms %}
+                            {% set term_value = term.year ~ '|' ~ term.semester %}
+                            <option value="{{ term_value }}" {% if start_term == term_value %}selected{% endif %}>
+                                {{ term.semester }} {{ term.year }}
+                            </option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="col-md-6 mb-3">
+                    <label for="avg-end" class="form-label">Ending Semester</label>
+                    <select class="form-select" id="avg-end" name="avg_end" required>
+                        <option value="">Choose a semester</option>
+                        {% for term in report_terms %}
+                            {% set term_value = term.year ~ '|' ~ term.semester %}
+                            <option value="{{ term_value }}" {% if end_term == term_value %}selected{% endif %}>
+                                {{ term.semester }} {{ term.year }}
+                            </option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+
+            <button type="submit" class="btn btn-primary">Calculate Average</button>
+        </form>
+
+        {% if report_error %}
+            <p class="text-danger mt-3">{{ report_error }}</p>
+        {% elif selected_course and start_term and end_term %}
+            <hr class="my-4">
+
+            {% if overall_average is not none %}
+                <h5>Results for {{ selected_course }}</h5>
+                <p><strong>Overall Average:</strong> {{ "%.2f"|format(overall_average) }} / 4.00</p>
+                <p><strong>Graded Enrollments:</strong> {{ total_graded }}</p>
+
+                <h6>Semester Breakdown</h6>
+                <div class="table-responsive">
+                    <table class="table table-hover">
+                        <thead>
+                            <tr>
+                                <th>Semester</th>
+                                <th>Graded Enrollments</th>
+                                <th>Average Grade</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for row in class_average_rows %}
+                            <tr>
+                                <td>{{ row.semester }} {{ row.year }}</td>
+                                <td>{{ row.graded_enrollments }}</td>
+                                <td>{{ "%.2f"|format(row.average_grade) }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <p class="text-body-secondary">No graded enrollments were found for this course.</p>
+            {% endif %}
+        {% endif %}
+    </div>
+</div>
+
+<!-- Best and Worst Performing Classes -->
+<div class="card mb-4" id="class-performance">
+    <div class="card-body">
+        <h4>Best and Worst Performing Classes</h4>
+        <p class="text-body-secondary">Select a semester to compare the average grades of classes and identify the highest and lowest performing courses.</p>
+
+        <form method="GET" action="{{ url_for('admin_reports') }}">
+            <div class="mb-3">
+                <label for="performance-term" class="form-label">Semester</label>
+                <select class="form-select" id="performance-term" name="performance_term" required>
+                    <option value="">Choose a semester</option>
+                    {% for term in report_terms %}
+                        {% set term_value = term.year ~ '|' ~ term.semester %}
+                        <option value="{{ term_value }}" {% if selected_performance_term == term_value %}selected{% endif %}>
+                            {{ term.semester }} {{ term.year }}
+                        </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <button type="submit" class="btn btn-primary">View Performance</button>
+        </form>
+
+        {% if performance_error %}
+            <p class="text-danger mt-3">{{ performance_error }}</p>
+        {% elif selected_performance_term %}
+            <hr class="my-4">
+
+            {% if performance_rows %}
+                <h5>Best Performing Classes</h5>
+                <div class="table-responsive mb-4">
+                    <table class="table table-hover">
+                        <thead>
+                            <tr>
+                                <th>Course</th>
+                                <th>Title</th>
+                                <th>Graded Enrollments</th>
+                                <th>Average Grade</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for course in best_classes %}
+                            <tr>
+                                <td>{{ course.course_id }}</td>
+                                <td>{{ course.title }}</td>
+                                <td>{{ course.graded_enrollments }}</td>
+                                <td>{{ "%.2f"|format(course.average_grade) }} / 4.00</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+
+                <h5>Worst Performing Classes</h5>
+                <div class="table-responsive mb-4">
+                    <table class="table table-hover">
+                        <thead>
+                            <tr>
+                                <th>Course</th>
+                                <th>Title</th>
+                                <th>Graded Enrollments</th>
+                                <th>Average Grade</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for course in worst_classes %}
+                            <tr>
+                                <td>{{ course.course_id }}</td>
+                                <td>{{ course.title }}</td>
+                                <td>{{ course.graded_enrollments }}</td>
+                                <td>{{ "%.2f"|format(course.average_grade) }} / 4.00</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+
+                <hr class="my-4">
+
+                <h5>All Course Averages</h5>
+                <p class="text-body-secondary">All graded courses in the selected semester.</p>
+
+                <div class="table-responsive">
+                    <table class="table table-hover">
+                        <thead>
+                            <tr>
+                                <th>Course</th>
+                                <th>Title</th>
+                                <th>Graded Enrollments</th>
+                                <th>Average Grade</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for course in performance_rows %}
+                            <tr>
+                                <td>{{ course.course_id }}</td>
+                                <td>{{ course.title }}</td>
+                                <td>{{ course.graded_enrollments }}</td>
+                                <td>{{ "%.2f"|format(course.average_grade) }} / 4.00</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <p class="text-body-secondary">No graded courses were found for the selected semester.</p>
+            {% endif %}
+        {% endif %}
+    </div>
+</div>
+
+<!-- Total Students by Department -->
+<div class="card mb-4" id="department-student-totals">
+    <div class="card-body">
+        <h4>Total Students by Department</h4>
+        <p class="text-body-secondary">Total number of students recorded in each department.</p>
+
+        {% if department_student_totals %}
+            <div class="table-responsive">
+                <table class="table table-hover">
+                    <thead>
+                        <tr>
+                            <th>Department</th>
+                            <th>Total Students</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for department in department_student_totals %}
+                        <tr>
+                            <td>{{ department.dept_name }}</td>
+                            <td>{{ department.total_students }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            <p class="text-body-secondary mt-3">
+                <strong>Total Students:</strong> {{ department_student_totals | sum(attribute='total_students') }}
+            </p>
+        {% else %}
+            <p class="text-body-secondary">No departments found.</p>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Currently Enrolled Students by Department -->
+<div class="card mb-4" id="current-students">
+    <div class="card-body">
+        <h4>Currently Enrolled Students by Department</h4>
+        <p class="text-body-secondary">Select a semester to view the number of students currently enrolled in classes.</p>
+
+        <form method="GET" action="{{ url_for('admin_reports') }}">
+            <div class="mb-3">
+                <label for="current-term" class="form-label">Semester</label>
+                <select class="form-select" id="current-term" name="current_term" required>
+                    <option value="">Choose a semester</option>
+                    {% for term in report_terms %}
+                        {% set term_value = term.year ~ '|' ~ term.semester %}
+                        <option value="{{ term_value }}" {% if selected_current_term == term_value %}selected{% endif %}>
+                            {{ term.semester }} {{ term.year }}
+                        </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <button type="submit" class="btn btn-primary">View Enrollments</button>
+        </form>
+
+        {% if current_enrollment_error %}
+            <p class="text-danger mt-3">{{ current_enrollment_error }}</p>
+        {% elif selected_current_term and current_enrollment_rows %}
+            <hr class="my-4">
+
+            <h5>Enrollment Results</h5>
+            <div class="table-responsive">
+                <table class="table table-hover">
+                    <thead>
+                        <tr>
+                            <th>Department</th>
+                            <th>Currently Enrolled Students</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for department in current_enrollment_rows %}
+                        <tr>
+                            <td>{{ department.dept_name }}</td>
+                            <td>{{ department.currently_enrolled }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            <p class="text-body-secondary mt-3">
+                <strong>Total Currently Enrolled Students:</strong> {{ total_current_students }}
+            </p>
+        {% endif %}
+    </div>
+</div>
+
+{% endblock %}

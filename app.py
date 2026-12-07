@@ -1,7 +1,7 @@
 import os
 from flask import Flask, request, session, redirect, url_for, render_template, abort, jsonify
 from mysql.connector import Error, IntegrityError, DataError
-from werkzeug.security import check_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
 from dotenv import load_dotenv
 from db import get_connection
 
@@ -62,6 +62,8 @@ def login():
     return redirect(url_for(user["role"]))
 
 
+
+
 @app.route("/admin")
 def admin():
     if "user_id" not in session:
@@ -70,8 +72,527 @@ def admin():
     if session.get("role") != "admin":
         abort(403)
 
-    return "Administrator Dashboard"
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
 
+    try:
+        cursor.execute(
+            """
+            SELECT course_id, title, dept_name, credits
+            FROM course
+            ORDER BY course_id
+            """
+        )
+        courses = cursor.fetchall()
+
+        cursor.execute(
+            """
+            SELECT dept_name, building, budget
+            FROM department
+            ORDER BY dept_name
+            """
+        )
+        departments = cursor.fetchall()
+
+        cursor.execute(
+            """
+            SELECT s.course_id, c.title, s.sec_id,
+                   s.semester, s.year, s.building,
+                   s.room_number, s.time_slot_id
+            FROM section AS s
+            JOIN course AS c ON s.course_id = c.course_id
+            ORDER BY s.year DESC,
+                     FIELD(s.semester, 'Fall', 'Summer', 'Spring', 'Winter'),
+                     s.course_id, s.sec_id
+            """
+        )
+        sections = cursor.fetchall()
+
+        cursor.execute(
+            """
+            SELECT building, room_number, capacity
+            FROM classroom
+            ORDER BY building, room_number
+            """
+        )
+        classrooms = cursor.fetchall()
+
+        cursor.execute(
+            """
+            SELECT time_slot_id
+            FROM time_slot
+            ORDER BY time_slot_id
+            """
+        )
+        time_slots = cursor.fetchall()
+
+        cursor.execute(
+            """
+            SELECT time_slot_id, day, start_hr, start_min, end_hr, end_min
+            FROM time_slot_meeting
+            ORDER BY time_slot_id, FIELD(day, 'M', 'T', 'W', 'R', 'F')
+            """
+        )
+        time_slot_meetings = cursor.fetchall()
+
+        cursor.execute(
+            """
+            SELECT ID, name, dept_name, salary
+            FROM instructor
+            ORDER BY ID
+            """
+        )
+        instructors = cursor.fetchall()
+
+        cursor.execute(
+            """
+            SELECT ID, name, dept_name, tot_cred
+            FROM student
+            ORDER BY ID
+            """
+        )
+        students = cursor.fetchall()
+
+        cursor.execute(
+            """
+            SELECT t.ID, i.name AS instructor_name,
+                t.course_id, c.title, t.sec_id, t.semester, t.year
+            FROM teaches AS t
+            JOIN instructor AS i ON t.ID = i.ID
+            JOIN course AS c ON t.course_id = c.course_id
+            ORDER BY t.year DESC,
+                    FIELD(t.semester, 'Fall', 'Summer', 'Spring', 'Winter'),
+                    t.course_id, t.sec_id, i.name
+            """
+        )
+        teaching_assignments = cursor.fetchall()
+
+        cursor.execute(
+            """
+            SELECT user_id, username
+            FROM users
+            WHERE user_id = %s AND role = 'admin'
+            """,
+            (session["user_id"],)
+        )
+        admin_info = cursor.fetchone()
+
+    finally:
+        cursor.close()
+        conn.close()
+
+    return render_template(
+        "admin.html",
+        courses=courses,
+        departments=departments,
+        sections=sections,
+        classrooms=classrooms,
+        time_slots=time_slots,
+        time_slot_meetings=time_slot_meetings,
+        instructors=instructors,
+        students=students,
+        teaching_assignments=teaching_assignments,
+        admin_info=admin_info
+    )
+
+@app.route("/admin/profile/update", methods=["POST"])
+def admin_update_profile():
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "admin":
+        abort(403)
+
+    username = request.form.get("username", "").strip()
+    current_password = request.form.get("current_password", "")
+    new_password = request.form.get("new_password", "")
+    confirm_password = request.form.get("confirm_password", "")
+
+    if not username or len(username) > 50:
+        return jsonify({"error": "Invalid username"}), 400
+
+    if new_password != confirm_password:
+        return jsonify({"error": "New passwords do not match"}), 400
+
+    if new_password and len(new_password) < 8:
+        return jsonify({"error": "New password must be at least 8 characters"}), 400
+
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+
+    try:
+        cursor.execute(
+            """
+            SELECT username, password_hash
+            FROM users
+            WHERE user_id = %s AND role = 'admin'
+            """,
+            (session["user_id"],)
+        )
+        user = cursor.fetchone()
+
+        if not user:
+            abort(403)
+
+        if not check_password_hash(user["password_hash"], current_password):
+            return jsonify({"error": "Current password is incorrect"}), 400
+
+        if username == user["username"] and not new_password:
+            return jsonify({"error": "No changes were made."}), 400
+
+        if new_password:
+            cursor.execute(
+                """
+                UPDATE users
+                SET username = %s, password_hash = %s
+                WHERE user_id = %s AND role = 'admin'
+                """,
+                (
+                    username,
+                    generate_password_hash(new_password),
+                    session["user_id"]
+                )
+            )
+        else:
+            cursor.execute(
+                """
+                UPDATE users
+                SET username = %s
+                WHERE user_id = %s AND role = 'admin'
+                """,
+                (username, session["user_id"])
+            )
+
+        conn.commit()
+
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
+    return jsonify({"message": "Profile updated successfully"})
+
+
+@app.route("/admin/reports")
+def admin_reports():
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "admin":
+        abort(403)
+
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+
+    try:
+        # Average student grade by department
+        cursor.execute(
+            """
+            SELECT
+                d.dept_name,
+                COUNT(DISTINCT CASE
+                    WHEN t.grade IS NOT NULL THEN s.ID
+                END) AS student_count,
+                COUNT(t.grade) AS grade_count,
+                ROUND(AVG(
+                    CASE t.grade
+                        WHEN 'A+' THEN 4.0
+                        WHEN 'A'  THEN 4.0
+                        WHEN 'A-' THEN 3.7
+                        WHEN 'B+' THEN 3.3
+                        WHEN 'B'  THEN 3.0
+                        WHEN 'B-' THEN 2.7
+                        WHEN 'C+' THEN 2.3
+                        WHEN 'C'  THEN 2.0
+                        WHEN 'C-' THEN 1.7
+                        WHEN 'D+' THEN 1.3
+                        WHEN 'D'  THEN 1.0
+                        WHEN 'D-' THEN 0.7
+                        WHEN 'F'  THEN 0.0
+                    END
+                ), 2) AS average_grade
+            FROM department AS d
+            LEFT JOIN student AS s
+                ON s.dept_name = d.dept_name
+            LEFT JOIN takes AS t
+                ON t.ID = s.ID
+            GROUP BY d.dept_name
+            ORDER BY d.dept_name
+            """
+        )
+        department_grades = cursor.fetchall()
+
+        # Average grade of a course across selected semesters
+        cursor.execute(
+            "SELECT course_id, title FROM course ORDER BY course_id"
+        )
+        report_courses = cursor.fetchall()
+
+        cursor.execute(
+            """
+            SELECT DISTINCT year, semester
+            FROM section
+            ORDER BY year,
+                     FIELD(semester, 'Winter', 'Spring', 'Summer', 'Fall')
+            """
+        )
+        report_terms = cursor.fetchall()
+
+        selected_course = request.args.get("avg_course", "")
+        start_term = request.args.get("avg_start", "")
+        end_term = request.args.get("avg_end", "")
+
+        class_average_rows = []
+        overall_average = None
+        total_graded = 0
+        report_error = None
+
+        term_order = {
+            "Winter": 1,
+            "Spring": 2,
+            "Summer": 3,
+            "Fall": 4
+        }
+
+        valid_courses = {course["course_id"] for course in report_courses}
+        valid_terms = {
+            f"{term['year']}|{term['semester']}":
+                int(term["year"]) * 4 + term_order[term["semester"]]
+            for term in report_terms
+        }
+
+        if selected_course or start_term or end_term:
+            if (selected_course not in valid_courses
+                    or start_term not in valid_terms
+                    or end_term not in valid_terms):
+                report_error = "Please select a valid course and semester range."
+
+            elif valid_terms[start_term] > valid_terms[end_term]:
+                report_error = "The starting semester must come before the ending semester."
+
+            else:
+                cursor.execute(
+                    """
+                    SELECT
+                        year,
+                        semester,
+                        COUNT(*) AS graded_enrollments,
+                        ROUND(AVG(grade_points), 2) AS average_grade,
+                        SUM(grade_points) AS grade_total
+                    FROM (
+                        SELECT
+                            t.year,
+                            t.semester,
+                            CASE t.grade
+                                WHEN 'A+' THEN 4.0
+                                WHEN 'A'  THEN 4.0
+                                WHEN 'A-' THEN 3.7
+                                WHEN 'B+' THEN 3.3
+                                WHEN 'B'  THEN 3.0
+                                WHEN 'B-' THEN 2.7
+                                WHEN 'C+' THEN 2.3
+                                WHEN 'C'  THEN 2.0
+                                WHEN 'C-' THEN 1.7
+                                WHEN 'D+' THEN 1.3
+                                WHEN 'D'  THEN 1.0
+                                WHEN 'D-' THEN 0.7
+                                WHEN 'F'  THEN 0.0
+                            END AS grade_points
+                        FROM takes AS t
+                        WHERE t.course_id = %s
+                          AND (
+                              t.year * 4 +
+                              FIELD(t.semester, 'Winter', 'Spring', 'Summer', 'Fall')
+                          ) BETWEEN %s AND %s
+                    ) AS grades
+                    WHERE grade_points IS NOT NULL
+                    GROUP BY year, semester
+                    ORDER BY year,
+                             FIELD(semester, 'Winter', 'Spring', 'Summer', 'Fall')
+                    """,
+                    (
+                        selected_course,
+                        valid_terms[start_term],
+                        valid_terms[end_term]
+                    )
+                )
+                class_average_rows = cursor.fetchall()
+
+                total_graded = sum(
+                    row["graded_enrollments"]
+                    for row in class_average_rows
+                )
+
+                if total_graded:
+                    overall_average = round(
+                        sum(
+                            row["grade_total"]
+                            for row in class_average_rows
+                        ) / total_graded,
+                        2
+                    )
+
+        # Best and worst performing classes for a selected semester
+        selected_performance_term = request.args.get("performance_term", "")
+
+        performance_error = None
+        best_classes = []
+        worst_classes = []
+        performance_rows = []
+
+        valid_performance_terms = {
+            f"{term['year']}|{term['semester']}"
+            for term in report_terms
+        }
+
+        if selected_performance_term:
+            if selected_performance_term not in valid_performance_terms:
+                performance_error = "Please select a valid semester."
+            else:
+                year, semester = selected_performance_term.split("|")
+
+                cursor.execute(
+                    """
+                    SELECT
+                        grades.course_id,
+                        c.title,
+                        COUNT(*) AS graded_enrollments,
+                        AVG(grades.grade_points) AS average_grade
+                    FROM (
+                        SELECT
+                            t.course_id,
+                            CASE t.grade
+                                WHEN 'A+' THEN 4.0
+                                WHEN 'A'  THEN 4.0
+                                WHEN 'A-' THEN 3.7
+                                WHEN 'B+' THEN 3.3
+                                WHEN 'B'  THEN 3.0
+                                WHEN 'B-' THEN 2.7
+                                WHEN 'C+' THEN 2.3
+                                WHEN 'C'  THEN 2.0
+                                WHEN 'C-' THEN 1.7
+                                WHEN 'D+' THEN 1.3
+                                WHEN 'D'  THEN 1.0
+                                WHEN 'D-' THEN 0.7
+                                WHEN 'F'  THEN 0.0
+                            END AS grade_points
+                        FROM takes AS t
+                        WHERE t.year = %s AND t.semester = %s
+                    ) AS grades
+                    JOIN course AS c
+                        ON grades.course_id = c.course_id
+                    WHERE grades.grade_points IS NOT NULL
+                    GROUP BY grades.course_id, c.title
+                    ORDER BY average_grade DESC, grades.course_id
+                    """,
+                    (year, semester)
+                )
+
+                performance_rows = cursor.fetchall()
+
+                if performance_rows:
+                    highest_average = performance_rows[0]["average_grade"]
+                    lowest_average = performance_rows[-1]["average_grade"]
+
+                    best_classes = [
+                        course for course in performance_rows
+                        if course["average_grade"] == highest_average
+                    ]
+
+                    worst_classes = [
+                        course for course in performance_rows
+                        if course["average_grade"] == lowest_average
+                    ]
+
+
+        # Total students by department (past and current)
+        cursor.execute(
+            """
+            SELECT
+                d.dept_name,
+                COUNT(s.ID) AS total_students
+            FROM department AS d
+            LEFT JOIN student AS s
+                ON s.dept_name = d.dept_name
+            GROUP BY d.dept_name
+            ORDER BY d.dept_name
+            """
+        )
+        department_student_totals = cursor.fetchall()
+
+
+        # Currently enrolled students by department
+        selected_current_term = request.args.get("current_term", "")
+
+        current_enrollment_rows = []
+        current_enrollment_error = None
+        total_current_students = 0
+
+        if selected_current_term:
+            valid_current_terms = {
+                f"{term['year']}|{term['semester']}"
+                for term in report_terms
+            }
+
+            if selected_current_term not in valid_current_terms:
+                current_enrollment_error = "Please select a valid semester."
+            else:
+                year, semester = selected_current_term.split("|")
+
+                cursor.execute(
+                    """
+                    SELECT
+                        d.dept_name,
+                        COUNT(DISTINCT t.ID) AS currently_enrolled
+                    FROM department AS d
+                    LEFT JOIN student AS s
+                        ON s.dept_name = d.dept_name
+                    LEFT JOIN takes AS t
+                        ON t.ID = s.ID
+                        AND t.year = %s
+                        AND t.semester = %s
+                        AND t.grade IS NULL
+                    GROUP BY d.dept_name
+                    ORDER BY d.dept_name
+                    """,
+                    (year, semester)
+                )
+
+                current_enrollment_rows = cursor.fetchall()
+
+                total_current_students = sum(
+                    row["currently_enrolled"]
+                    for row in current_enrollment_rows
+                )
+    finally:
+        cursor.close()
+        conn.close()
+
+    return render_template(
+        "admin_reports.html",
+        department_grades=department_grades,
+        report_courses=report_courses,
+        report_terms=report_terms,
+        selected_course=selected_course,
+        start_term=start_term,
+        end_term=end_term,
+        class_average_rows=class_average_rows,
+        overall_average=overall_average,
+        total_graded=total_graded,
+        report_error=report_error,
+        selected_performance_term=selected_performance_term,
+        performance_error=performance_error,
+        best_classes=best_classes,
+        worst_classes=worst_classes,
+        performance_rows=performance_rows,
+        department_student_totals=department_student_totals,
+        selected_current_term=selected_current_term,
+        current_enrollment_rows=current_enrollment_rows,
+        current_enrollment_error=current_enrollment_error,
+        total_current_students=total_current_students
+    )
 
 # Course CRUD
 @app.route("/admin/courses/<course_id>")

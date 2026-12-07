@@ -1,8 +1,29 @@
 <nav class="navbar bg-body-tertiary border-bottom">
     <div class="container">
-        <a class="navbar-brand" href="{{ url_for('home') }}">
-            Home
-        </a>
+        <div class="d-flex align-items-center gap-4">
+            <a class="navbar-brand" href="{{ url_for('home') }}">
+                Home
+            </a>
+
+            {% if session.get('user_id') %}
+                {% if session.get('role') == 'admin' %}
+                    <a class="nav-link" href="{{ url_for('admin') }}">
+                        Dashboard
+                    </a>
+                    <a class="nav-link" href="{{ url_for('admin_reports') }}">
+                        Reports
+                    </a>
+                {% elif session.get('role') == 'instructor' %}
+                    <a class="nav-link" href="{{ url_for('instructor') }}">
+                        Dashboard
+                    </a>
+                {% elif session.get('role') == 'student' %}
+                    <a class="nav-link" href="{{ url_for('student') }}">
+                        Dashboard
+                    </a>
+                {% endif %}
+            {% endif %}
+        </div>
 
         {% if session.get('user_id') %}
             <form method="POST" action="{{ url_for('logout') }}">
